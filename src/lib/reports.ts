@@ -84,8 +84,10 @@ export async function getMovementsInRange(from?: string, to?: string) {
   return db
     .select({
       id: stockMovements.id,
+      productId: stockMovements.productId,
       delta: stockMovements.delta,
       reason: stockMovements.reason,
+      note: stockMovements.note,
       createdAt: stockMovements.createdAt,
       productName: products.name,
       sku: products.sku,
@@ -101,6 +103,26 @@ export async function getMovementsInRange(from?: string, to?: string) {
       ),
     )
     .orderBy(desc(stockMovements.createdAt));
+}
+
+export async function getRecentStockMovements(limit = 50) {
+  return db
+    .select({
+      id: stockMovements.id,
+      productId: stockMovements.productId,
+      delta: stockMovements.delta,
+      reason: stockMovements.reason,
+      note: stockMovements.note,
+      createdAt: stockMovements.createdAt,
+      productName: products.name,
+      sku: products.sku,
+      userName: users.name,
+    })
+    .from(stockMovements)
+    .innerJoin(products, eq(stockMovements.productId, products.id))
+    .innerJoin(users, eq(stockMovements.userId, users.id))
+    .orderBy(desc(stockMovements.createdAt))
+    .limit(limit);
 }
 
 export async function getSaleDetail(saleId: string) {

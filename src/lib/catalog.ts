@@ -1,3 +1,9 @@
+import {
+  DEFAULT_MIN_STOCK,
+  type StockStatusFilter,
+  matchesStockStatusFilter,
+} from "@/lib/stock";
+
 export type CatalogProduct = {
   id: string;
   sku: string;
@@ -8,8 +14,21 @@ export type CatalogProduct = {
   discountRate: string;
   taxRate: string;
   stock: number;
+  minStock: number;
   expiresAt: string | null;
   active: boolean;
+};
+
+export type StockMovementEntry = {
+  id: string;
+  productId: string;
+  productName: string;
+  sku: string;
+  delta: number;
+  reason: string;
+  note: string | null;
+  userName: string;
+  createdAt: string;
 };
 
 export type ProductFieldName =
@@ -21,6 +40,7 @@ export type ProductFieldName =
   | "discountRate"
   | "taxRate"
   | "stock"
+  | "minStock"
   | "expiresAt";
 
 export type ProductFieldErrors = Partial<Record<ProductFieldName, string>>;
@@ -34,6 +54,7 @@ export type ProductValidationInput = {
   discountRate?: string;
   taxRate?: string;
   stock: string;
+  minStock?: string;
   expiresAt?: string;
   active?: boolean;
 };
@@ -47,6 +68,7 @@ export type ValidatedProductData = {
   discountRate: string;
   taxRate: string;
   stock: number;
+  minStock: number;
   expiresAt: Date | null;
   active: boolean;
 };
@@ -107,6 +129,7 @@ export function validateProductInput(
   const discountRateRaw = (input.discountRate ?? "").trim();
   const taxRateRaw = (input.taxRate ?? "").trim();
   const stockRaw = input.stock.trim();
+  const minStockRaw = (input.minStock ?? "").trim();
   const expiresRaw = (input.expiresAt ?? "").trim();
 
   if (!sku) {
@@ -183,6 +206,18 @@ export function validateProductInput(
     }
   }
 
+  let minStockNum = DEFAULT_MIN_STOCK;
+  if (minStockRaw) {
+    minStockNum = Number(minStockRaw);
+    if (!Number.isFinite(minStockNum)) {
+      fieldErrors.minStock = "Ingresa un umbral mínimo válido.";
+    } else if (minStockNum < 0) {
+      fieldErrors.minStock = "El umbral mínimo no puede ser negativo.";
+    } else if (!Number.isInteger(minStockNum)) {
+      fieldErrors.minStock = "El umbral mínimo debe ser un número entero.";
+    }
+  }
+
   let expiresAt: Date | null = null;
   if (expiresRaw) {
     expiresAt = parseDateInput(expiresRaw);
@@ -214,6 +249,7 @@ export function validateProductInput(
       discountRate: discountRateNum.toFixed(2),
       taxRate: taxRateNum.toFixed(2),
       stock: stockNum,
+      minStock: minStockNum,
       expiresAt,
       active: input.active ?? true,
     },
@@ -231,13 +267,21 @@ export function normalizeCatalogText(value: string): string {
 export type CatalogFilters = {
   query?: string;
   category?: string;
+  stockStatus?: StockStatusFilter;
 };
 
 export function filterCatalogProducts<
-  T extends { sku: string; name: string; category: string },
+  T extends {
+    sku: string;
+    name: string;
+    category: string;
+    stock?: number;
+    minStock?: number;
+  },
 >(items: T[], filters: CatalogFilters): T[] {
   const normalizedCategory = normalizeCatalogText(filters.category ?? "");
   const normalizedQuery = normalizeCatalogText(filters.query ?? "");
+  const stockStatus = filters.stockStatus ?? "all";
 
   return items.filter((item) => {
     if (
@@ -246,6 +290,17 @@ export function filterCatalogProducts<
       normalizeCatalogText(item.category) !== normalizedCategory
     ) {
       return false;
+    }
+
+    if (stockStatus !== "all") {
+      if (
+        !matchesStockStatusFilter(
+          { stock: item.stock ?? 0, minStock: item.minStock },
+          stockStatus,
+        )
+      ) {
+        return false;
+      }
     }
 
     if (!normalizedQuery) {

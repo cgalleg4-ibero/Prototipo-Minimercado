@@ -9,6 +9,13 @@ import {
 } from "@/lib/expiry";
 import { formatCOP, formatDateOnly } from "@/lib/format";
 import { getReportSummary } from "@/lib/reports";
+import {
+  getStockStatus,
+  isCriticalStock,
+  sortByReplenishmentPriority,
+  stockStatusBadgeClass,
+  stockStatusLabel,
+} from "@/lib/stock";
 
 export default async function AdminDashboardPage() {
   const today = new Date();
@@ -29,7 +36,9 @@ export default async function AdminDashboardPage() {
     .filter((p) => p.status === "expired" || p.status === "warning")
     .slice(0, 8);
 
-  const lowStock = catalog.filter((p) => p.stock <= 5).slice(0, 8);
+  const criticalStock = sortByReplenishmentPriority(
+    catalog.filter((p) => isCriticalStock(p.stock, p.minStock)),
+  ).slice(0, 8);
 
   return (
     <div className="space-y-6 sm:space-y-8">
@@ -84,20 +93,42 @@ export default async function AdminDashboardPage() {
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <h2 className="text-lg font-semibold">Stock bajo (≤ 5)</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">Stock crítico / agotado</h2>
+            <Link
+              href="/admin/inventario?stockStatus=critical"
+              className="text-sm text-emerald-700 hover:underline"
+            >
+              Ver reposición
+            </Link>
+          </div>
           <ul className="mt-4 space-y-3">
-            {!lowStock.length ? (
-              <li className="text-sm text-slate-500">Sin productos en stock bajo.</li>
+            {!criticalStock.length ? (
+              <li className="text-sm text-slate-500">
+                Sin productos en stock bajo o agotado.
+              </li>
             ) : (
-              lowStock.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2"
-                >
-                  <span className="font-medium">{item.name}</span>
-                  <span className="text-sm text-amber-700">{item.stock} und</span>
-                </li>
-              ))
+              criticalStock.map((item) => {
+                const stockStatus = getStockStatus(item.stock, item.minStock);
+                return (
+                  <li
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-100 px-3 py-2"
+                  >
+                    <div>
+                      <p className="font-medium text-slate-900">{item.name}</p>
+                      <p className="text-xs text-slate-500">
+                        Stock: {item.stock} und · Mínimo: {item.minStock} und
+                      </p>
+                    </div>
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${stockStatusBadgeClass(stockStatus)}`}
+                    >
+                      {stockStatusLabel(stockStatus)}
+                    </span>
+                  </li>
+                );
+              })
             )}
           </ul>
         </div>
