@@ -13,6 +13,7 @@ import {
   getReportSummary,
   getSalesInRange,
 } from "@/lib/reports";
+import { paymentMethodLabel } from "@/lib/sales-calc";
 
 export default async function ReportesPage({
   searchParams,
@@ -37,12 +38,16 @@ export default async function ReportesPage({
     .orderBy(asc(products.name));
 
   const salesCsv = [
-    "recibo,fecha,cajero,total,costo,ganancia",
+    "recibo,fecha,cajero,medio_pago,subtotal,descuento,impuesto,total,costo,ganancia",
     ...salesRows.map((s) =>
       [
         s.receiptNumber,
         s.createdAt.toISOString(),
         s.userName,
+        paymentMethodLabel(s.paymentMethod),
+        s.subtotal,
+        s.discountAmount,
+        s.taxAmount,
         s.total,
         s.costTotal,
         Number(s.total) - Number(s.costTotal),
@@ -133,6 +138,7 @@ export default async function ReportesPage({
                 <th className="px-3 py-2">Recibo</th>
                 <th className="px-3 py-2">Fecha</th>
                 <th className="px-3 py-2">Cajero</th>
+                <th className="px-3 py-2">Medio de pago</th>
                 <th className="px-3 py-2">Total</th>
                 <th className="px-3 py-2"></th>
               </tr>
@@ -143,6 +149,9 @@ export default async function ReportesPage({
                   <td className="px-3 py-2">{sale.receiptNumber}</td>
                   <td className="px-3 py-2">{formatDate(sale.createdAt)}</td>
                   <td className="px-3 py-2">{sale.userName}</td>
+                  <td className="px-3 py-2">
+                    {paymentMethodLabel(sale.paymentMethod)}
+                  </td>
                   <td className="px-3 py-2">{formatCOP(sale.total)}</td>
                   <td className="px-3 py-2">
                     <Link

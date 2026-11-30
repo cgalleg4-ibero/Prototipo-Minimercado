@@ -24,6 +24,8 @@ type ProductFormValues = {
   category: string;
   salePrice: string;
   costPrice: string;
+  discountRate: string;
+  taxRate: string;
   stock: string;
   expiresAt: string;
   active: boolean;
@@ -35,10 +37,14 @@ const EMPTY_CREATE_FORM: ProductFormValues = {
   category: "",
   salePrice: "",
   costPrice: "",
+  discountRate: "0",
+  taxRate: "0",
   stock: "0",
   expiresAt: "",
   active: true,
 };
+
+const TAX_PRESETS = [0, 5, 19] as const;
 
 function toDateInputValue(iso: string | null): string {
   if (!iso) return "";
@@ -61,8 +67,10 @@ function inputClass(hasError?: boolean) {
 
 export function CatalogManager({
   products,
+  isAdmin = false,
 }: {
   products: CatalogProduct[];
+  isAdmin?: boolean;
 }) {
   const router = useRouter();
   const [createValues, setCreateValues] =
@@ -133,7 +141,11 @@ export function CatalogManager({
     setCreateSuccess(null);
     setGlobalSuccess(null);
 
-    const validation = validateProductInput(createValues);
+    const validation = validateProductInput({
+      ...createValues,
+      discountRate: isAdmin ? createValues.discountRate : "0",
+      taxRate: isAdmin ? createValues.taxRate : "0",
+    });
     if (!validation.ok) {
       setCreateError(validation.error);
       setCreateFieldErrors(validation.fieldErrors);
@@ -159,6 +171,10 @@ export function CatalogManager({
     formData.set("category", createValues.category);
     formData.set("salePrice", createValues.salePrice);
     formData.set("costPrice", createValues.costPrice);
+    if (isAdmin) {
+      formData.set("discountRate", createValues.discountRate);
+      formData.set("taxRate", createValues.taxRate);
+    }
     formData.set("stock", createValues.stock);
     formData.set("expiresAt", createValues.expiresAt);
 
@@ -195,8 +211,9 @@ export function CatalogManager({
             Catálogo de productos
           </h1>
           <p className="mt-1 text-sm text-slate-600 sm:text-base">
-            Registra, edita y consulta mercancía con precios, stock actual y
-            alertas de caducidad.
+            {isAdmin
+              ? "Registra, edita y parametriza precios, descuentos, impuestos, stock y alertas de caducidad."
+              : "Registra, edita y consulta mercancía con precios, stock actual y alertas de caducidad."}
           </p>
         </div>
 
@@ -380,6 +397,84 @@ export function CatalogManager({
             ) : null}
           </div>
 
+          {isAdmin ? (
+            <>
+              <div>
+                <label
+                  htmlFor="create-discount-rate"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  Descuento (%)
+                </label>
+                <input
+                  id="create-discount-rate"
+                  name="discountRate"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="any"
+                  value={createValues.discountRate}
+                  onChange={(e) =>
+                    updateCreateField("discountRate", e.target.value)
+                  }
+                  placeholder="Ej. 10"
+                  aria-invalid={Boolean(createFieldErrors.discountRate)}
+                  className={inputClass(Boolean(createFieldErrors.discountRate))}
+                />
+                {createFieldErrors.discountRate ? (
+                  <p className="mt-1 text-xs font-medium text-red-600">
+                    {createFieldErrors.discountRate}
+                  </p>
+                ) : null}
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="create-tax-rate"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Impuesto / IVA (%)
+                  </label>
+                  <div className="flex gap-1">
+                    {TAX_PRESETS.map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        onClick={() => updateCreateField("taxRate", String(rate))}
+                        className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                          Number(createValues.taxRate || 0) === rate
+                            ? "bg-emerald-700 text-white"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }`}
+                      >
+                        {rate}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <input
+                  id="create-tax-rate"
+                  name="taxRate"
+                  type="number"
+                  min={0}
+                  max={100}
+                  step="any"
+                  value={createValues.taxRate}
+                  onChange={(e) => updateCreateField("taxRate", e.target.value)}
+                  placeholder="Ej. 19"
+                  aria-invalid={Boolean(createFieldErrors.taxRate)}
+                  className={inputClass(Boolean(createFieldErrors.taxRate))}
+                />
+                {createFieldErrors.taxRate ? (
+                  <p className="mt-1 text-xs font-medium text-red-600">
+                    {createFieldErrors.taxRate}
+                  </p>
+                ) : null}
+              </div>
+            </>
+          ) : null}
+
           <div>
             <label
               htmlFor="create-expires-at"
@@ -403,7 +498,9 @@ export function CatalogManager({
             ) : null}
           </div>
 
-          <div className="flex items-end md:col-span-2">
+          <div
+            className={`flex items-end ${isAdmin ? "md:col-span-3" : "md:col-span-2"}`}
+          >
             <button
               type="submit"
               disabled={createPending}
@@ -555,6 +652,8 @@ export function CatalogManager({
             const status = getExpiryStatus(product.expiresAt);
             const isEditing = editingId === product.id;
             const isAdjusting = adjustingId === product.id;
+            const discountNum = Number(product.discountRate ?? 0);
+            const taxNum = Number(product.taxRate ?? 0);
 
             return (
               <article
@@ -574,6 +673,16 @@ export function CatalogManager({
                       <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
                         {product.category}
                       </span>
+                      {discountNum > 0 ? (
+                        <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                          Desc. {discountNum}%
+                        </span>
+                      ) : null}
+                      {taxNum > 0 ? (
+                        <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-xs font-semibold text-sky-800">
+                          IVA {taxNum}%
+                        </span>
+                      ) : null}
                       {!product.active ? (
                         <span className="rounded-full border border-slate-300 bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
                           Inactivo
@@ -645,9 +754,10 @@ export function CatalogManager({
 
                 {isEditing ? (
                   <EditProductForm
-                    key={`${product.id}-${product.sku}-${product.stock}-${product.salePrice}`}
+                    key={`${product.id}-${product.sku}-${product.stock}-${product.salePrice}-${product.discountRate}-${product.taxRate}`}
                     product={product}
                     allProducts={products}
+                    isAdmin={isAdmin}
                     onCancel={() => setEditingId(null)}
                     onSuccess={(message) => {
                       setEditingId(null);
@@ -680,11 +790,13 @@ export function CatalogManager({
 function EditProductForm({
   product,
   allProducts,
+  isAdmin,
   onCancel,
   onSuccess,
 }: {
   product: CatalogProduct;
   allProducts: CatalogProduct[];
+  isAdmin: boolean;
   onCancel: () => void;
   onSuccess: (message: string) => void;
 }) {
@@ -694,6 +806,8 @@ function EditProductForm({
     category: product.category,
     salePrice: String(Number(product.salePrice)),
     costPrice: String(Number(product.costPrice)),
+    discountRate: String(Number(product.discountRate ?? 0)),
+    taxRate: String(Number(product.taxRate ?? 0)),
     stock: String(product.stock),
     expiresAt: toDateInputValue(product.expiresAt),
     active: product.active,
@@ -721,7 +835,13 @@ function EditProductForm({
     event.preventDefault();
     setError(null);
 
-    const validation = validateProductInput(values);
+    const validation = validateProductInput({
+      ...values,
+      discountRate: isAdmin
+        ? values.discountRate
+        : String(Number(product.discountRate ?? 0)),
+      taxRate: isAdmin ? values.taxRate : String(Number(product.taxRate ?? 0)),
+    });
     if (!validation.ok) {
       setError(validation.error);
       setFieldErrors(validation.fieldErrors);
@@ -750,6 +870,10 @@ function EditProductForm({
     formData.set("category", values.category);
     formData.set("salePrice", values.salePrice);
     formData.set("costPrice", values.costPrice);
+    if (isAdmin) {
+      formData.set("discountRate", values.discountRate);
+      formData.set("taxRate", values.taxRate);
+    }
     formData.set("stock", values.stock);
     formData.set("expiresAt", values.expiresAt);
     formData.set("active", values.active ? "true" : "false");
@@ -887,6 +1011,78 @@ function EditProductForm({
           </p>
         ) : null}
       </div>
+
+      {isAdmin ? (
+        <>
+          <div>
+            <label
+              htmlFor={`edit-discount-rate-${product.id}`}
+              className="mb-1 block text-xs font-semibold text-slate-700"
+            >
+              Descuento (%)
+            </label>
+            <input
+              id={`edit-discount-rate-${product.id}`}
+              name="discountRate"
+              type="number"
+              min={0}
+              max={100}
+              step="any"
+              value={values.discountRate}
+              onChange={(e) => updateField("discountRate", e.target.value)}
+              className={inputClass(Boolean(fieldErrors.discountRate))}
+            />
+            {fieldErrors.discountRate ? (
+              <p className="mt-1 text-xs font-medium text-red-600">
+                {fieldErrors.discountRate}
+              </p>
+            ) : null}
+          </div>
+
+          <div>
+            <div className="mb-1 flex items-center justify-between gap-1">
+              <label
+                htmlFor={`edit-tax-rate-${product.id}`}
+                className="block text-xs font-semibold text-slate-700"
+              >
+                Impuesto / IVA (%)
+              </label>
+              <div className="flex gap-1">
+                {TAX_PRESETS.map((rate) => (
+                  <button
+                    key={rate}
+                    type="button"
+                    onClick={() => updateField("taxRate", String(rate))}
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold transition ${
+                      Number(values.taxRate || 0) === rate
+                        ? "bg-emerald-700 text-white"
+                        : "bg-white text-slate-600 ring-1 ring-slate-300 hover:bg-slate-100"
+                    }`}
+                  >
+                    {rate}%
+                  </button>
+                ))}
+              </div>
+            </div>
+            <input
+              id={`edit-tax-rate-${product.id}`}
+              name="taxRate"
+              type="number"
+              min={0}
+              max={100}
+              step="any"
+              value={values.taxRate}
+              onChange={(e) => updateField("taxRate", e.target.value)}
+              className={inputClass(Boolean(fieldErrors.taxRate))}
+            />
+            {fieldErrors.taxRate ? (
+              <p className="mt-1 text-xs font-medium text-red-600">
+                {fieldErrors.taxRate}
+              </p>
+            ) : null}
+          </div>
+        </>
+      ) : null}
 
       <div>
         <label

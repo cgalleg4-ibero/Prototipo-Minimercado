@@ -220,6 +220,7 @@ async function main() {
   const saleDefs = [
     {
       cashierId: mariaId,
+      paymentMethod: "efectivo",
       lines: [
         { productIndex: 0, qty: 2 },
         { productIndex: 8, qty: 3 },
@@ -228,6 +229,7 @@ async function main() {
     },
     {
       cashierId: pedroId,
+      paymentMethod: "tarjeta",
       lines: [
         { productIndex: 3, qty: 1 },
         { productIndex: 9, qty: 2 },
@@ -237,6 +239,7 @@ async function main() {
     },
     {
       cashierId: luciaId,
+      paymentMethod: "transferencia",
       lines: [
         { productIndex: 12, qty: 1 },
         { productIndex: 1, qty: 1 },
@@ -298,8 +301,13 @@ async function main() {
     await db.insert(sales).values({
       id: saleId,
       userId: saleDef.cashierId,
+      subtotal: total.toFixed(2),
+      discountAmount: "0.00",
+      taxRate: "0.00",
+      taxAmount: "0.00",
       total: total.toFixed(2),
       costTotal: costTotal.toFixed(2),
+      paymentMethod: saleDef.paymentMethod,
       receiptNumber: `RC-SEED-${String(index + 1).padStart(3, "0")}`,
       createdAt: daysFromNow(-saleDef.daysAgo),
     });

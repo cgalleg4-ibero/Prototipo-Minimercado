@@ -5,6 +5,8 @@ export type CatalogProduct = {
   category: string;
   costPrice: string;
   salePrice: string;
+  discountRate: string;
+  taxRate: string;
   stock: number;
   expiresAt: string | null;
   active: boolean;
@@ -16,6 +18,8 @@ export type ProductFieldName =
   | "category"
   | "salePrice"
   | "costPrice"
+  | "discountRate"
+  | "taxRate"
   | "stock"
   | "expiresAt";
 
@@ -27,6 +31,8 @@ export type ProductValidationInput = {
   category: string;
   salePrice: string;
   costPrice?: string;
+  discountRate?: string;
+  taxRate?: string;
   stock: string;
   expiresAt?: string;
   active?: boolean;
@@ -38,6 +44,8 @@ export type ValidatedProductData = {
   category: string;
   salePrice: string;
   costPrice: string;
+  discountRate: string;
+  taxRate: string;
   stock: number;
   expiresAt: Date | null;
   active: boolean;
@@ -96,6 +104,8 @@ export function validateProductInput(
   const category = input.category.trim();
   const salePriceRaw = input.salePrice.trim();
   const costPriceRaw = (input.costPrice ?? "").trim();
+  const discountRateRaw = (input.discountRate ?? "").trim();
+  const taxRateRaw = (input.taxRate ?? "").trim();
   const stockRaw = input.stock.trim();
   const expiresRaw = (input.expiresAt ?? "").trim();
 
@@ -132,6 +142,30 @@ export function validateProductInput(
       fieldErrors.costPrice = "Ingresa un precio de costo válido.";
     } else if (costPriceNum < 0) {
       fieldErrors.costPrice = "El precio de costo no puede ser negativo.";
+    }
+  }
+
+  let discountRateNum = 0;
+  if (discountRateRaw) {
+    discountRateNum = Number(discountRateRaw);
+    if (!Number.isFinite(discountRateNum)) {
+      fieldErrors.discountRate = "Ingresa un porcentaje de descuento válido.";
+    } else if (discountRateNum < 0) {
+      fieldErrors.discountRate = "El descuento no puede ser negativo.";
+    } else if (discountRateNum > 100) {
+      fieldErrors.discountRate = "El descuento no puede superar el 100%.";
+    }
+  }
+
+  let taxRateNum = 0;
+  if (taxRateRaw) {
+    taxRateNum = Number(taxRateRaw);
+    if (!Number.isFinite(taxRateNum)) {
+      fieldErrors.taxRate = "Ingresa un porcentaje de impuesto válido.";
+    } else if (taxRateNum < 0) {
+      fieldErrors.taxRate = "El impuesto no puede ser negativo.";
+    } else if (taxRateNum > 100) {
+      fieldErrors.taxRate = "El impuesto no puede superar el 100%.";
     }
   }
 
@@ -177,6 +211,8 @@ export function validateProductInput(
       category,
       salePrice: salePriceNum.toFixed(2),
       costPrice: costPriceNum.toFixed(2),
+      discountRate: discountRateNum.toFixed(2),
+      taxRate: taxRateNum.toFixed(2),
       stock: stockNum,
       expiresAt,
       active: input.active ?? true,

@@ -14,10 +14,12 @@ export default async function PosCatalogoPage() {
     category: row.category,
     costPrice: row.costPrice,
     salePrice: row.salePrice,
+    discountRate: row.discountRate,
+    taxRate: row.taxRate,
     stock: row.stock,
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : null,
     active: row.active,
   }));
 
-  return <CatalogManager products={catalogProducts} />;
+  return <CatalogManager products={catalogProducts} isAdmin={false} />;
 }

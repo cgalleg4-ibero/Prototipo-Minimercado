@@ -14,6 +14,8 @@ export default async function PosPage() {
       name: products.name,
       category: products.category,
       salePrice: products.salePrice,
+      discountRate: products.discountRate,
+      taxRate: products.taxRate,
       stock: products.stock,
     })
     .from(products)
@@ -26,14 +28,5 @@ export default async function PosPage() {
     )
     .orderBy(asc(products.name));
 
-  return (
-    <div className="space-y-4">
-      <header>
-        <h1 className="font-display text-xl font-semibold text-slate-900 sm:text-xl">
-          Punto de venta
-        </h1>
-      </header>
-      <PosClient products={catalog} />
-    </div>
-  );
+  return <PosClient products={catalog} />;
 }
