@@ -12,6 +12,7 @@ export default async function PosPage() {
       id: products.id,
       sku: products.sku,
       name: products.name,
+      category: products.category,
       salePrice: products.salePrice,
       stock: products.stock,
     })

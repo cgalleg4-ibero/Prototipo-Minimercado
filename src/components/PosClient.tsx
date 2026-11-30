@@ -3,12 +3,14 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { checkoutSale } from "@/actions/sales";
+import { filterCatalogProducts } from "@/lib/catalog";
 import { formatCOP } from "@/lib/format";
 
 export type PosProduct = {
   id: string;
   sku: string;
   name: string;
+  category: string;
   salePrice: string;
   stock: number;
 };
@@ -29,14 +31,10 @@ export function PosClient({ products }: { products: PosProduct[] }) {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter(
-      (p) =>
-        p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q),
-    );
-  }, [products, query]);
+  const filtered = useMemo(
+    () => filterCatalogProducts(products, { query }),
+    [products, query],
+  );
 
   const total = cart.reduce((sum, line) => sum + line.unitPrice * line.qty, 0);
   const itemCount = cart.reduce((sum, line) => sum + line.qty, 0);
@@ -125,7 +123,7 @@ export function PosClient({ products }: { products: PosProduct[] }) {
         <input
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Buscar por nombre o SKU…"
+          placeholder="Buscar por nombre, código o categoría…"
           autoFocus
           className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-base outline-none ring-emerald-600 focus:ring-2"
         />
@@ -137,8 +135,13 @@ export function PosClient({ products }: { products: PosProduct[] }) {
               onClick={() => addProduct(product)}
               className="rounded-xl border border-slate-200 bg-white p-3.5 text-left transition hover:border-emerald-500 hover:shadow-sm active:scale-[0.99] sm:p-4"
             >
-              <div className="text-xs text-slate-500">{product.sku}</div>
-              <div className="font-semibold leading-snug text-slate-900">
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                <span>{product.sku}</span>
+                <span className="truncate rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">
+                  {product.category}
+                </span>
+              </div>
+              <div className="mt-1 font-semibold leading-snug text-slate-900">
                 {product.name}
               </div>
               <div className="mt-2 flex items-center justify-between gap-2 text-sm">

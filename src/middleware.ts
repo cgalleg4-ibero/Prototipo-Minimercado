@@ -17,7 +17,7 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  if (pathname.startsWith("/pos")) {
+  if (pathname.startsWith("/pos") || pathname.startsWith("/catalogo")) {
     if (!session.userId || !session.role) {
       return NextResponse.redirect(new URL("/", request.url));
     }
@@ -27,5 +27,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/pos/:path*"],
+  matcher: ["/admin/:path*", "/pos/:path*", "/catalogo/:path*"],
 };

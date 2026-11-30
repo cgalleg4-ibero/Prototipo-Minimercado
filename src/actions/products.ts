@@ -1,121 +1,337 @@
 "use server";
 
-import { eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { revalidatePath } from "next/cache";
+import {
+  type ProductActionState,
+  validateProductInput,
+} from "@/lib/catalog";
 import { db } from "@/lib/db";
 import { products, stockMovements } from "@/lib/db/schema";
-import { requireAdmin, requireSession } from "@/lib/session";
+import { canAccessCatalog } from "@/lib/permissions";
+import { requireSession } from "@/lib/session";
 
-export async function createProduct(formData: FormData) {
-  const admin = await requireAdmin();
-  if (!admin) return;
-
-  const sku = String(formData.get("sku") || "").trim();
-  const name = String(formData.get("name") || "").trim();
-  const category = String(formData.get("category") || "").trim();
-  const costPrice = String(formData.get("costPrice") || "0");
-  const salePrice = String(formData.get("salePrice") || "0");
-  const stock = Number(formData.get("stock") || 0);
-  const expiresRaw = String(formData.get("expiresAt") || "");
-
-  if (!sku || !name || !category) return;
-
-  const id = nanoid();
-  await db.insert(products).values({
-    id,
-    sku,
-    name,
-    category,
-    costPrice,
-    salePrice,
-    stock: Number.isFinite(stock) ? stock : 0,
-    expiresAt: expiresRaw ? new Date(expiresRaw) : null,
-    active: true,
-  });
-
-  if (stock > 0) {
-    await db.insert(stockMovements).values({
-      id: nanoid(),
-      productId: id,
-      delta: stock,
-      reason: "entrada",
-      userId: admin.userId,
-    });
-  }
-
-  revalidatePath("/admin/inventario");
-  revalidatePath("/admin");
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { code?: string; cause?: { code?: string } };
+  return err.code === "23505" || err.cause?.code === "23505";
 }
 
-export async function updateProduct(formData: FormData) {
-  const admin = await requireAdmin();
-  if (!admin) return;
-
-  const id = String(formData.get("id") || "");
-  const sku = String(formData.get("sku") || "").trim();
-  const name = String(formData.get("name") || "").trim();
-  const category = String(formData.get("category") || "").trim();
-  const costPrice = String(formData.get("costPrice") || "0");
-  const salePrice = String(formData.get("salePrice") || "0");
-  const expiresRaw = String(formData.get("expiresAt") || "");
-  const active = String(formData.get("active") || "true") === "true";
-
-  if (!id || !sku || !name) return;
-
-  await db
-    .update(products)
-    .set({
-      sku,
-      name,
-      category,
-      costPrice,
-      salePrice,
-      expiresAt: expiresRaw ? new Date(expiresRaw) : null,
-      active,
-    })
-    .where(eq(products.id, id));
-
-  revalidatePath("/admin/inventario");
-  revalidatePath("/admin");
-  revalidatePath("/pos");
-}
-
-export async function adjustStock(formData: FormData) {
-  const session = await requireSession();
-  if (!session || session.role !== "admin") return;
-
-  const productId = String(formData.get("productId") || "");
-  const delta = Number(formData.get("delta") || 0);
-  const reason = String(formData.get("reason") || "ajuste");
-
-  if (!productId || !Number.isFinite(delta) || delta === 0) return;
-
-  const allowed = ["ajuste", "entrada", "merma"];
-  if (!allowed.includes(reason)) return;
-
-  await db.transaction(async (tx) => {
-    const result = await tx.execute(sql`
-      UPDATE products
-      SET stock = stock + ${delta}
-      WHERE id = ${productId} AND active = true AND stock + ${delta} >= 0
-      RETURNING id
-    `);
-
-    if (!result.count && !(Array.isArray(result) && result.length)) {
-      throw new Error("Stock insuficiente o producto inactivo.");
-    }
-
-    await tx.insert(stockMovements).values({
-      id: nanoid(),
-      productId,
-      delta,
-      reason,
-      userId: session.userId,
-    });
-  });
-
+function revalidateCatalogPaths() {
   revalidatePath("/admin/inventario");
   revalidatePath("/admin");
   revalidatePath("/admin/reportes");
+  revalidatePath("/pos");
+  revalidatePath("/pos/catalogo");
+  revalidatePath("/catalogo");
+}
+
+export async function createProduct(
+  formData: FormData,
+): Promise<ProductActionState> {
+  const session = await requireSession();
+  if (!session || !canAccessCatalog(session.role)) {
+    return {
+      ok: false,
+      error: "No tienes permisos para registrar productos en el catálogo.",
+    };
+  }
+
+  const validation = validateProductInput({
+    sku: String(formData.get("sku") ?? ""),
+    name: String(formData.get("name") ?? ""),
+    category: String(formData.get("category") ?? ""),
+    salePrice: String(formData.get("salePrice") ?? ""),
+    costPrice: String(formData.get("costPrice") ?? ""),
+    stock: String(formData.get("stock") ?? ""),
+    expiresAt: String(formData.get("expiresAt") ?? ""),
+    active: true,
+  });
+
+  if (!validation.ok) {
+    return {
+      ok: false,
+      error: validation.error,
+      fieldErrors: validation.fieldErrors,
+    };
+  }
+
+  const { data } = validation;
+
+  try {
+    const [existing] = await db
+      .select({ id: products.id, sku: products.sku })
+      .from(products)
+      .where(sql`lower(${products.sku}) = lower(${data.sku})`)
+      .limit(1);
+
+    if (existing) {
+      const message = `Ya existe un producto registrado con el código "${data.sku}".`;
+      return {
+        ok: false,
+        error: message,
+        fieldErrors: { sku: message },
+      };
+    }
+
+    const id = nanoid();
+
+    await db.transaction(async (tx) => {
+      await tx.insert(products).values({
+        id,
+        sku: data.sku,
+        name: data.name,
+        category: data.category,
+        costPrice: data.costPrice,
+        salePrice: data.salePrice,
+        stock: data.stock,
+        expiresAt: data.expiresAt,
+        active: true,
+      });
+
+      if (data.stock > 0) {
+        await tx.insert(stockMovements).values({
+          id: nanoid(),
+          productId: id,
+          delta: data.stock,
+          reason: "entrada",
+          userId: session.userId,
+        });
+      }
+    });
+
+    revalidateCatalogPaths();
+
+    return {
+      ok: true,
+      productId: id,
+      message: `Producto "${data.name}" (${data.sku}) registrado correctamente.`,
+    };
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      const message = `Ya existe un producto registrado con el código "${data.sku}".`;
+      return {
+        ok: false,
+        error: message,
+        fieldErrors: { sku: message },
+      };
+    }
+
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo guardar el producto. Intenta nuevamente.",
+    };
+  }
+}
+
+export async function updateProduct(
+  formData: FormData,
+): Promise<ProductActionState> {
+  const session = await requireSession();
+  if (!session || !canAccessCatalog(session.role)) {
+    return {
+      ok: false,
+      error: "No tienes permisos para editar productos del catálogo.",
+    };
+  }
+
+  const id = String(formData.get("id") ?? "").trim();
+  if (!id) {
+    return {
+      ok: false,
+      error: "No se encontró el identificador del producto a editar.",
+    };
+  }
+
+  const validation = validateProductInput({
+    sku: String(formData.get("sku") ?? ""),
+    name: String(formData.get("name") ?? ""),
+    category: String(formData.get("category") ?? ""),
+    salePrice: String(formData.get("salePrice") ?? ""),
+    costPrice: String(formData.get("costPrice") ?? ""),
+    stock: String(formData.get("stock") ?? ""),
+    expiresAt: String(formData.get("expiresAt") ?? ""),
+    active: String(formData.get("active") ?? "true") === "true",
+  });
+
+  if (!validation.ok) {
+    return {
+      ok: false,
+      error: validation.error,
+      fieldErrors: validation.fieldErrors,
+    };
+  }
+
+  const { data } = validation;
+
+  try {
+    const [current] = await db
+      .select()
+      .from(products)
+      .where(eq(products.id, id))
+      .limit(1);
+
+    if (!current) {
+      return {
+        ok: false,
+        error: "El producto seleccionado no existe.",
+      };
+    }
+
+    const [duplicate] = await db
+      .select({ id: products.id })
+      .from(products)
+      .where(
+        and(
+          sql`lower(${products.sku}) = lower(${data.sku})`,
+          ne(products.id, id),
+        ),
+      )
+      .limit(1);
+
+    if (duplicate) {
+      const message = `Ya existe otro producto registrado con el código "${data.sku}".`;
+      return {
+        ok: false,
+        error: message,
+        fieldErrors: { sku: message },
+      };
+    }
+
+    const stockDelta = data.stock - current.stock;
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(products)
+        .set({
+          sku: data.sku,
+          name: data.name,
+          category: data.category,
+          costPrice: data.costPrice,
+          salePrice: data.salePrice,
+          stock: data.stock,
+          expiresAt: data.expiresAt,
+          active: data.active,
+        })
+        .where(eq(products.id, id));
+
+      if (stockDelta !== 0) {
+        await tx.insert(stockMovements).values({
+          id: nanoid(),
+          productId: id,
+          delta: stockDelta,
+          reason: "ajuste",
+          userId: session.userId,
+        });
+      }
+    });
+
+    revalidateCatalogPaths();
+
+    return {
+      ok: true,
+      productId: id,
+      message: `Producto "${data.name}" (${data.sku}) actualizado correctamente.`,
+    };
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      const message = `Ya existe otro producto registrado con el código "${data.sku}".`;
+      return {
+        ok: false,
+        error: message,
+        fieldErrors: { sku: message },
+      };
+    }
+
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "No se pudo actualizar el producto. Intenta nuevamente.",
+    };
+  }
+}
+
+export async function adjustStock(
+  formData: FormData,
+): Promise<ProductActionState> {
+  const session = await requireSession();
+  if (!session || !canAccessCatalog(session.role)) {
+    return {
+      ok: false,
+      error: "No tienes permisos para ajustar el stock.",
+    };
+  }
+
+  const productId = String(formData.get("productId") ?? "").trim();
+  const deltaRaw = String(formData.get("delta") ?? "").trim();
+  const delta = Number(deltaRaw);
+  const reason = String(formData.get("reason") ?? "ajuste");
+
+  if (!productId) {
+    return { ok: false, error: "Producto no válido." };
+  }
+
+  if (
+    !deltaRaw ||
+    !Number.isFinite(delta) ||
+    !Number.isInteger(delta) ||
+    delta === 0
+  ) {
+    return {
+      ok: false,
+      error: "Ingresa una variación entera diferente de 0 para ajustar el stock.",
+    };
+  }
+
+  const allowed = ["ajuste", "entrada", "merma"];
+  if (!allowed.includes(reason)) {
+    return { ok: false, error: "Motivo de ajuste no válido." };
+  }
+
+  try {
+    await db.transaction(async (tx) => {
+      const result = await tx.execute(sql`
+        UPDATE products
+        SET stock = stock + ${delta}
+        WHERE id = ${productId} AND active = true AND stock + ${delta} >= 0
+        RETURNING id
+      `);
+
+      if (!result.count && !(Array.isArray(result) && result.length)) {
+        throw new Error(
+          "No se pudo ajustar el stock: el stock resultante no puede ser negativo o el producto está inactivo.",
+        );
+      }
+
+      await tx.insert(stockMovements).values({
+        id: nanoid(),
+        productId,
+        delta,
+        reason,
+        userId: session.userId,
+      });
+    });
+
+    revalidateCatalogPaths();
+
+    return {
+      ok: true,
+      productId,
+      message: "Stock ajustado correctamente.",
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Error al ajustar el stock del producto.",
+    };
+  }
 }

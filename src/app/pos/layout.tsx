@@ -25,6 +25,18 @@ export default async function PosLayout({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <Link
+              href="/pos"
+              className="rounded-lg border border-emerald-700 px-2.5 py-1.5 text-xs hover:bg-emerald-900 sm:text-sm"
+            >
+              POS
+            </Link>
+            <Link
+              href="/pos/catalogo"
+              className="rounded-lg border border-emerald-700 px-2.5 py-1.5 text-xs hover:bg-emerald-900 sm:text-sm"
+            >
+              Catálogo
+            </Link>
             {session.role === "admin" ? (
               <Link
                 href="/admin"

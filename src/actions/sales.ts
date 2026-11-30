@@ -114,6 +114,8 @@ export async function checkoutSale(items: CartItemInput[]) {
     });
 
     revalidatePath("/pos");
+    revalidatePath("/pos/catalogo");
+    revalidatePath("/catalogo");
     revalidatePath("/admin");
     revalidatePath("/admin/inventario");
     revalidatePath("/admin/reportes");
