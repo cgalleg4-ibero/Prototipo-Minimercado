@@ -8,6 +8,7 @@ import {
   getExpiryStatus,
 } from "@/lib/expiry";
 import { formatCOP, formatDateOnly } from "@/lib/format";
+import { getBogotaTodayIso } from "@/lib/report-utils";
 import { getReportSummary } from "@/lib/reports";
 import {
   getStockStatus,
@@ -18,8 +19,7 @@ import {
 } from "@/lib/stock";
 
 export default async function AdminDashboardPage() {
-  const today = new Date();
-  const from = today.toISOString().slice(0, 10);
+  const from = getBogotaTodayIso();
   const summary = await getReportSummary(from, from);
 
   const catalog = await db
