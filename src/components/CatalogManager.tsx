@@ -2,10 +2,16 @@
 
 import { FormEvent, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { adjustStock, createProduct, updateProduct } from "@/actions/products";
+import {
+  adjustStock,
+  createProduct,
+  registerStockEntry,
+  updateProduct,
+} from "@/actions/products";
 import {
   type CatalogProduct,
   type ProductFieldErrors,
+  type StockMovementEntry,
   extractCategories,
   filterCatalogProducts,
   normalizeCatalogText,
@@ -16,7 +22,18 @@ import {
   expiryLabel,
   getExpiryStatus,
 } from "@/lib/expiry";
-import { formatCOP, formatDateOnly } from "@/lib/format";
+import { formatCOP, formatDate, formatDateOnly } from "@/lib/format";
+import {
+  DEFAULT_MIN_STOCK,
+  type StockStatusFilter,
+  getStockStatus,
+  movementReasonBadgeClass,
+  movementReasonLabel,
+  sortByReplenishmentPriority,
+  stockCardHighlightClass,
+  stockStatusBadgeClass,
+  stockStatusLabel,
+} from "@/lib/stock";
 
 type ProductFormValues = {
   sku: string;
@@ -27,6 +44,7 @@ type ProductFormValues = {
   discountRate: string;
   taxRate: string;
   stock: string;
+  minStock: string;
   expiresAt: string;
   active: boolean;
 };
@@ -40,6 +58,7 @@ const EMPTY_CREATE_FORM: ProductFormValues = {
   discountRate: "0",
   taxRate: "0",
   stock: "0",
+  minStock: String(DEFAULT_MIN_STOCK),
   expiresAt: "",
   active: true,
 };
@@ -49,12 +68,6 @@ const TAX_PRESETS = [0, 5, 19] as const;
 function toDateInputValue(iso: string | null): string {
   if (!iso) return "";
   return iso.slice(0, 10);
-}
-
-function stockBadgeClass(stock: number) {
-  if (stock <= 0) return "border-red-300 bg-red-50 text-red-800";
-  if (stock <= 5) return "border-amber-300 bg-amber-50 text-amber-900";
-  return "border-emerald-200 bg-emerald-50 text-emerald-800";
 }
 
 function inputClass(hasError?: boolean) {
@@ -67,10 +80,14 @@ function inputClass(hasError?: boolean) {
 
 export function CatalogManager({
   products,
+  movements = [],
   isAdmin = false,
+  initialStockFilter = "all",
 }: {
   products: CatalogProduct[];
+  movements?: StockMovementEntry[];
   isAdmin?: boolean;
+  initialStockFilter?: StockStatusFilter;
 }) {
   const router = useRouter();
   const [createValues, setCreateValues] =
@@ -83,41 +100,64 @@ export function CatalogManager({
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("all");
+  const [stockFilter, setStockFilter] =
+    useState<StockStatusFilter>(initialStockFilter);
+  const [movementReasonFilter, setMovementReasonFilter] = useState("all");
 
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [restockingId, setRestockingId] = useState<string | null>(null);
   const [adjustingId, setAdjustingId] = useState<string | null>(null);
   const [globalSuccess, setGlobalSuccess] = useState<string | null>(null);
 
   const categories = useMemo(() => extractCategories(products), [products]);
 
-  const filteredProducts = useMemo(
-    () =>
-      filterCatalogProducts(products, {
-        query: searchQuery,
-        category: selectedCategory,
-      }),
-    [products, searchQuery, selectedCategory],
-  );
+  const filteredProducts = useMemo(() => {
+    const matched = filterCatalogProducts(products, {
+      query: searchQuery,
+      category: selectedCategory,
+      stockStatus: stockFilter,
+    });
+    if (
+      stockFilter === "critical" ||
+      stockFilter === "out" ||
+      stockFilter === "low"
+    ) {
+      return sortByReplenishmentPriority(matched);
+    }
+    return matched;
+  }, [products, searchQuery, selectedCategory, stockFilter]);
+
+  const filteredMovements = useMemo(() => {
+    if (movementReasonFilter === "all") return movements;
+    return movements.filter((m) => m.reason === movementReasonFilter);
+  }, [movements, movementReasonFilter]);
 
   const stats = useMemo(() => {
     let activeCount = 0;
     let totalUnits = 0;
+    let outOfStockCount = 0;
     let lowStockCount = 0;
     for (const product of products) {
       if (product.active) activeCount += 1;
       totalUnits += product.stock;
-      if (product.active && product.stock <= 5) lowStockCount += 1;
+      const status = getStockStatus(product.stock, product.minStock);
+      if (status === "out") outOfStockCount += 1;
+      if (status === "low") lowStockCount += 1;
     }
     return {
       total: products.length,
       activeCount,
       totalUnits,
+      outOfStockCount,
       lowStockCount,
+      criticalCount: outOfStockCount + lowStockCount,
     };
   }, [products]);
 
   const hasActiveFilters =
-    searchQuery.trim().length > 0 || selectedCategory !== "all";
+    searchQuery.trim().length > 0 ||
+    selectedCategory !== "all" ||
+    stockFilter !== "all";
 
   function updateCreateField<K extends keyof ProductFormValues>(
     field: K,
@@ -176,6 +216,7 @@ export function CatalogManager({
       formData.set("taxRate", createValues.taxRate);
     }
     formData.set("stock", createValues.stock);
+    formData.set("minStock", createValues.minStock);
     formData.set("expiresAt", createValues.expiresAt);
 
     startCreateTransition(async () => {
@@ -201,6 +242,7 @@ export function CatalogManager({
   function clearFilters() {
     setSearchQuery("");
     setSelectedCategory("all");
+    setStockFilter("all");
   }
 
   return (
@@ -208,32 +250,104 @@ export function CatalogManager({
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="font-display text-2xl font-semibold text-slate-900 sm:text-3xl">
-            Catálogo de productos
+            Catálogo e inventario
           </h1>
           <p className="mt-1 text-sm text-slate-600 sm:text-base">
             {isAdmin
-              ? "Registra, edita y parametriza precios, descuentos, impuestos, stock y alertas de caducidad."
-              : "Registra, edita y consulta mercancía con precios, stock actual y alertas de caducidad."}
+              ? "Registra, edita y controla el stock con alertas de reposición, entradas de mercancía, descuentos e impuestos."
+              : "Consulta y gestiona productos, alertas de stock bajo/agotado y reposiciones de inventario."}
           </p>
         </div>
 
         <div className="flex flex-wrap gap-2 text-xs font-medium">
-          <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-slate-700">
+          <button
+            type="button"
+            onClick={() => setStockFilter("all")}
+            className={`rounded-full border px-3 py-1.5 transition ${
+              stockFilter === "all"
+                ? "border-slate-800 bg-slate-800 text-white"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
             Total: <strong>{stats.total}</strong>
-          </span>
-          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-800">
-            Activos: <strong>{stats.activeCount}</strong>
-          </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStockFilter("out")}
+            className={`rounded-full border px-3 py-1.5 transition ${
+              stockFilter === "out"
+                ? "border-red-700 bg-red-700 text-white"
+                : "border-red-200 bg-red-50 text-red-900 hover:bg-red-100"
+            }`}
+          >
+            Agotados: <strong>{stats.outOfStockCount}</strong>
+          </button>
+          <button
+            type="button"
+            onClick={() => setStockFilter("low")}
+            className={`rounded-full border px-3 py-1.5 transition ${
+              stockFilter === "low"
+                ? "border-amber-600 bg-amber-600 text-white"
+                : "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
+            }`}
+          >
+            Stock bajo: <strong>{stats.lowStockCount}</strong>
+          </button>
           <span className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-slate-700">
-            Unidades en stock: <strong>{stats.totalUnits}</strong>
+            Unidades: <strong>{stats.totalUnits}</strong>
           </span>
-          {stats.lowStockCount > 0 ? (
-            <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-amber-900">
-              Stock bajo: <strong>{stats.lowStockCount}</strong>
-            </span>
-          ) : null}
         </div>
       </header>
+
+      {/* Banner de alerta prioritaria de reposición */}
+      {stats.criticalCount > 0 ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50/90 px-4 py-3.5 text-sm text-amber-950 shadow-sm"
+        >
+          <div className="space-y-0.5">
+            <p className="font-semibold">
+              Alerta de reposición prioritaria:{" "}
+              {stats.outOfStockCount > 0
+                ? `${stats.outOfStockCount} ${stats.outOfStockCount === 1 ? "producto agotado" : "productos agotados"}`
+                : ""}
+              {stats.outOfStockCount > 0 && stats.lowStockCount > 0 ? " y " : ""}
+              {stats.lowStockCount > 0
+                ? `${stats.lowStockCount} con stock bajo`
+                : ""}
+            </p>
+            <p className="text-xs text-amber-900/80">
+              Revisa los artículos resaltados y registra entradas de mercancía
+              para reponer el inventario.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {stockFilter !== "critical" ? (
+              <button
+                type="button"
+                onClick={() => setStockFilter("critical")}
+                className="rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-amber-800"
+              >
+                Ver stock crítico/agotado ({stats.criticalCount})
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setStockFilter("all")}
+                className="rounded-lg border border-amber-400 bg-white px-3.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
+              >
+                Ver todo el inventario
+              </button>
+            )}
+            <a
+              href="#historial-movimientos"
+              className="rounded-lg border border-amber-300 bg-white/80 px-3 py-2 text-xs font-semibold text-amber-950 transition hover:bg-white"
+            >
+              Historial ({movements.length})
+            </a>
+          </div>
+        </div>
+      ) : null}
 
       {/* Formulario de registro */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -242,8 +356,8 @@ export function CatalogManager({
             Registrar nuevo producto
           </h2>
           <p className="text-xs text-slate-500">
-            Los campos marcados con * son obligatorios. El precio unitario debe
-            ser positivo y el código único.
+            Los campos marcados con * son obligatorios. Define el umbral mínimo
+            para activar alertas automáticas de stock bajo.
           </p>
         </div>
 
@@ -368,6 +482,32 @@ export function CatalogManager({
             {createFieldErrors.stock ? (
               <p className="mt-1 text-xs font-medium text-red-600">
                 {createFieldErrors.stock}
+              </p>
+            ) : null}
+          </div>
+
+          <div>
+            <label
+              htmlFor="create-min-stock"
+              className="mb-1 block text-xs font-semibold text-slate-700"
+            >
+              Umbral mínimo (alerta stock bajo)
+            </label>
+            <input
+              id="create-min-stock"
+              name="minStock"
+              type="number"
+              min={0}
+              step="1"
+              value={createValues.minStock}
+              onChange={(e) => updateCreateField("minStock", e.target.value)}
+              placeholder="Ej. 5"
+              aria-invalid={Boolean(createFieldErrors.minStock)}
+              className={inputClass(Boolean(createFieldErrors.minStock))}
+            />
+            {createFieldErrors.minStock ? (
+              <p className="mt-1 text-xs font-medium text-red-600">
+                {createFieldErrors.minStock}
               </p>
             ) : null}
           </div>
@@ -499,7 +639,7 @@ export function CatalogManager({
           </div>
 
           <div
-            className={`flex items-end ${isAdmin ? "md:col-span-3" : "md:col-span-2"}`}
+            className={`flex items-end ${isAdmin ? "md:col-span-2" : "md:col-span-1"}`}
           >
             <button
               type="submit"
@@ -537,11 +677,11 @@ export function CatalogManager({
         </datalist>
       </section>
 
-      {/* Búsqueda y filtros */}
+      {/* Búsqueda y filtros (incluye Estado de stock) */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <form
           onSubmit={handleFilterSubmit}
-          className="grid gap-3 md:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto]"
+          className="grid gap-3 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1.1fr)_auto]"
         >
           <div>
             <label
@@ -565,7 +705,7 @@ export function CatalogManager({
               htmlFor="catalog-category-filter"
               className="mb-1 block text-xs font-semibold text-slate-700"
             >
-              Filtrar por categoría
+              Categoría
             </label>
             <select
               id="catalog-category-filter"
@@ -579,6 +719,29 @@ export function CatalogManager({
                   {cat}
                 </option>
               ))}
+            </select>
+          </div>
+
+          <div>
+            <label
+              htmlFor="catalog-stock-filter"
+              className="mb-1 block text-xs font-semibold text-slate-700"
+            >
+              Estado de stock
+            </label>
+            <select
+              id="catalog-stock-filter"
+              value={stockFilter}
+              onChange={(e) =>
+                setStockFilter(e.target.value as StockStatusFilter)
+              }
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none ring-emerald-500/40 focus:border-emerald-600 focus:ring-2"
+            >
+              <option value="all">Todos los estados</option>
+              <option value="critical">Stock crítico/agotado</option>
+              <option value="out">Agotado (0 unidades)</option>
+              <option value="low">Stock bajo (≤ umbral mínimo)</option>
+              <option value="ok">Disponible (&gt; umbral mínimo)</option>
             </select>
           </div>
 
@@ -606,6 +769,9 @@ export function CatalogManager({
             Mostrando <strong>{filteredProducts.length}</strong> de{" "}
             <strong>{products.length}</strong>{" "}
             {products.length === 1 ? "producto" : "productos"}
+            {stockFilter === "critical"
+              ? " · Ordenado por prioridad de reposición (agotados primero)"
+              : ""}
           </p>
           {hasActiveFilters ? (
             <p className="text-emerald-800">
@@ -614,6 +780,15 @@ export function CatalogManager({
               {selectedCategory !== "all"
                 ? ` · Categoría: ${selectedCategory}`
                 : ""}
+              {stockFilter === "critical"
+                ? " · Estado: Stock crítico/agotado"
+                : stockFilter === "out"
+                  ? " · Estado: Agotado"
+                  : stockFilter === "low"
+                    ? " · Estado: Stock bajo"
+                    : stockFilter === "ok"
+                      ? " · Estado: Disponible"
+                      : ""}
             </p>
           ) : null}
         </div>
@@ -635,7 +810,9 @@ export function CatalogManager({
             <p className="text-sm font-medium text-slate-700">
               {products.length === 0
                 ? "Todavía no hay productos registrados en el catálogo."
-                : "No se encontraron productos que coincidan con el filtro aplicado."}
+                : stockFilter === "critical"
+                  ? "No hay artículos en estado crítico o agotado con los filtros actuales."
+                  : "No se encontraron productos que coincidan con el filtro aplicado."}
             </p>
             {hasActiveFilters ? (
               <button
@@ -649,8 +826,10 @@ export function CatalogManager({
           </div>
         ) : (
           filteredProducts.map((product) => {
-            const status = getExpiryStatus(product.expiresAt);
+            const expiryStatus = getExpiryStatus(product.expiresAt);
+            const stockStatus = getStockStatus(product.stock, product.minStock);
             const isEditing = editingId === product.id;
+            const isRestocking = restockingId === product.id;
             const isAdjusting = adjustingId === product.id;
             const discountNum = Number(product.discountRate ?? 0);
             const taxNum = Number(product.taxRate ?? 0);
@@ -658,9 +837,9 @@ export function CatalogManager({
             return (
               <article
                 key={product.id}
-                className={`rounded-2xl border bg-white p-5 shadow-sm transition ${
+                className={`rounded-2xl border p-5 shadow-sm transition ${
                   product.active
-                    ? "border-slate-200"
+                    ? stockCardHighlightClass(stockStatus)
                     : "border-slate-200/80 bg-slate-50/70 opacity-85"
                 }`}
               >
@@ -670,8 +849,13 @@ export function CatalogManager({
                       <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-semibold text-slate-700">
                         {product.sku}
                       </span>
-                      <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                      <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-slate-700">
                         {product.category}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${stockStatusBadgeClass(stockStatus)}`}
+                      >
+                        {stockStatusLabel(stockStatus)}
                       </span>
                       {discountNum > 0 ? (
                         <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
@@ -689,9 +873,9 @@ export function CatalogManager({
                         </span>
                       ) : null}
                       <span
-                        className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${expiryBadgeClass(status)}`}
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${expiryBadgeClass(expiryStatus)}`}
                       >
-                        {expiryLabel(status)}
+                        {expiryLabel(expiryStatus)}
                       </span>
                     </div>
 
@@ -713,6 +897,12 @@ export function CatalogManager({
                         </strong>
                       </span>
                       <span>
+                        Umbral mínimo:{" "}
+                        <strong className="text-slate-800">
+                          {product.minStock} und
+                        </strong>
+                      </span>
+                      <span>
                         Vence: <strong>{formatDateOnly(product.expiresAt)}</strong>
                       </span>
                     </div>
@@ -720,7 +910,7 @@ export function CatalogManager({
 
                   <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
                     <span
-                      className={`rounded-xl border px-3 py-1.5 text-sm font-semibold ${stockBadgeClass(product.stock)}`}
+                      className={`rounded-xl border px-3 py-1.5 text-sm font-semibold ${stockStatusBadgeClass(stockStatus)}`}
                     >
                       Stock actual: {product.stock}{" "}
                       {product.stock === 1 ? "unidad" : "unidades"}
@@ -730,6 +920,19 @@ export function CatalogManager({
                         type="button"
                         onClick={() => {
                           setGlobalSuccess(null);
+                          setEditingId(null);
+                          setAdjustingId(null);
+                          setRestockingId(isRestocking ? null : product.id);
+                        }}
+                        className="rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-emerald-800"
+                      >
+                        {isRestocking ? "Cerrar entrada" : "Registrar entrada"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGlobalSuccess(null);
+                          setRestockingId(null);
                           setAdjustingId(null);
                           setEditingId(isEditing ? null : product.id);
                         }}
@@ -742,6 +945,7 @@ export function CatalogManager({
                         onClick={() => {
                           setGlobalSuccess(null);
                           setEditingId(null);
+                          setRestockingId(null);
                           setAdjustingId(isAdjusting ? null : product.id);
                         }}
                         className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
@@ -752,9 +956,21 @@ export function CatalogManager({
                   </div>
                 </div>
 
+                {isRestocking ? (
+                  <RestockProductForm
+                    product={product}
+                    onCancel={() => setRestockingId(null)}
+                    onSuccess={(message) => {
+                      setRestockingId(null);
+                      setGlobalSuccess(message);
+                      router.refresh();
+                    }}
+                  />
+                ) : null}
+
                 {isEditing ? (
                   <EditProductForm
-                    key={`${product.id}-${product.sku}-${product.stock}-${product.salePrice}-${product.discountRate}-${product.taxRate}`}
+                    key={`${product.id}-${product.sku}-${product.stock}-${product.minStock}-${product.salePrice}-${product.discountRate}-${product.taxRate}`}
                     product={product}
                     allProducts={products}
                     isAdmin={isAdmin}
@@ -783,7 +999,241 @@ export function CatalogManager({
           })
         )}
       </section>
+
+      {/* Historial de movimientos de inventario */}
+      <section
+        id="historial-movimientos"
+        className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900">
+              Historial de movimientos de inventario
+            </h2>
+            <p className="text-xs text-slate-500">
+              Registro cronológico de entradas de mercancía, ventas, ajustes y
+              mermas.
+            </p>
+          </div>
+          <select
+            aria-label="Filtrar movimientos por tipo"
+            value={movementReasonFilter}
+            onChange={(e) => setMovementReasonFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 outline-none focus:border-emerald-600"
+          >
+            <option value="all">Todos los movimientos</option>
+            <option value="entrada">Entradas (reposición)</option>
+            <option value="venta">Ventas</option>
+            <option value="ajuste">Ajustes</option>
+            <option value="merma">Mermas</option>
+          </select>
+        </div>
+
+        {!filteredMovements.length ? (
+          <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">
+            No hay movimientos registrados para este filtro.
+          </p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="min-w-full text-left text-sm">
+              <thead className="border-b bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+                <tr>
+                  <th className="px-3 py-2.5">Fecha</th>
+                  <th className="px-3 py-2.5">Producto</th>
+                  <th className="px-3 py-2.5">Tipo</th>
+                  <th className="px-3 py-2.5 text-right">Cantidad</th>
+                  <th className="px-3 py-2.5">Referencia / Nota</th>
+                  <th className="px-3 py-2.5">Responsable</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredMovements.map((mov) => (
+                  <tr key={mov.id} className="hover:bg-slate-50/70">
+                    <td className="whitespace-nowrap px-3 py-2.5 text-xs text-slate-600">
+                      {formatDate(mov.createdAt)}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <p className="font-medium text-slate-900">
+                        {mov.productName}
+                      </p>
+                      <p className="font-mono text-[11px] text-slate-400">
+                        {mov.sku}
+                      </p>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5">
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${movementReasonBadgeClass(mov.reason)}`}
+                      >
+                        {movementReasonLabel(mov.reason)}
+                      </span>
+                    </td>
+                    <td
+                      className={`whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums ${
+                        mov.delta >= 0 ? "text-emerald-700" : "text-red-700"
+                      }`}
+                    >
+                      {mov.delta > 0 ? `+${mov.delta}` : mov.delta}
+                    </td>
+                    <td className="px-3 py-2.5 text-xs text-slate-600">
+                      {mov.note || "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 text-xs text-slate-700">
+                      {mov.userName}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
     </div>
+  );
+}
+
+function RestockProductForm({
+  product,
+  onCancel,
+  onSuccess,
+}: {
+  product: CatalogProduct;
+  onCancel: () => void;
+  onSuccess: (message: string) => void;
+}) {
+  const [quantity, setQuantity] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+
+    const parsed = Number(quantity.trim());
+    if (
+      !quantity.trim() ||
+      !Number.isFinite(parsed) ||
+      !Number.isInteger(parsed) ||
+      parsed <= 0
+    ) {
+      setError("Ingresa una cantidad entera positiva mayor a 0.");
+      return;
+    }
+
+    const formData = new FormData();
+    formData.set("productId", product.id);
+    formData.set("quantity", String(parsed));
+    formData.set("note", note);
+
+    startTransition(async () => {
+      const result = await registerStockEntry(formData);
+      if (!result.ok) {
+        setError(result.error || "No se pudo registrar la entrada.");
+        return;
+      }
+      onSuccess(
+        result.message || `Entrada registrada para "${product.name}".`,
+      );
+    });
+  }
+
+  const previewStock = useMemo(() => {
+    const parsed = Number(quantity.trim());
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+    return product.stock + parsed;
+  }, [quantity, product.stock]);
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      noValidate
+      className="mt-4 grid gap-3 rounded-xl border border-emerald-300 bg-emerald-50/80 p-4 sm:grid-cols-3"
+    >
+      <div className="sm:col-span-3">
+        <h4 className="text-sm font-semibold text-emerald-950">
+          Entrada de mercancía (reposición de inventario)
+        </h4>
+        <p className="text-xs text-emerald-900/80">
+          Stock actual: <strong>{product.stock}</strong> · Umbral mínimo:{" "}
+          <strong>{product.minStock}</strong>
+          {previewStock !== null ? (
+            <>
+              {" "}
+              · Nuevo stock:{" "}
+              <strong className="text-emerald-800">{previewStock} und</strong>
+            </>
+          ) : null}
+        </p>
+      </div>
+
+      <div>
+        <label
+          htmlFor={`restock-qty-${product.id}`}
+          className="mb-1 block text-xs font-semibold text-slate-700"
+        >
+          Cantidad a ingresar *
+        </label>
+        <input
+          id={`restock-qty-${product.id}`}
+          name="quantity"
+          type="number"
+          min={1}
+          step="1"
+          value={quantity}
+          onChange={(e) => {
+            setQuantity(e.target.value);
+            setError(null);
+          }}
+          placeholder="Ej. 20"
+          className={inputClass(Boolean(error))}
+        />
+      </div>
+
+      <div>
+        <label
+          htmlFor={`restock-note-${product.id}`}
+          className="mb-1 block text-xs font-semibold text-slate-700"
+        >
+          Proveedor / Referencia (opcional)
+        </label>
+        <input
+          id={`restock-note-${product.id}`}
+          name="note"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Ej. Distribuidora Central · Fact. 402"
+          className={inputClass(false)}
+        />
+      </div>
+
+      <div className="flex items-end gap-2">
+        <button
+          type="submit"
+          disabled={pending}
+          className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+        >
+          {pending ? "Guardando…" : "Guardar entrada"}
+        </button>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+        >
+          Cancelar
+        </button>
+      </div>
+
+      {error ? (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 sm:col-span-3"
+        >
+          {error}
+        </div>
+      ) : null}
+    </form>
   );
 }
 
@@ -809,6 +1259,7 @@ function EditProductForm({
     discountRate: String(Number(product.discountRate ?? 0)),
     taxRate: String(Number(product.taxRate ?? 0)),
     stock: String(product.stock),
+    minStock: String(product.minStock),
     expiresAt: toDateInputValue(product.expiresAt),
     active: product.active,
   });
@@ -875,6 +1326,7 @@ function EditProductForm({
       formData.set("taxRate", values.taxRate);
     }
     formData.set("stock", values.stock);
+    formData.set("minStock", values.minStock);
     formData.set("expiresAt", values.expiresAt);
     formData.set("active", values.active ? "true" : "false");
 
@@ -1109,6 +1561,30 @@ function EditProductForm({
 
       <div>
         <label
+          htmlFor={`edit-min-stock-${product.id}`}
+          className="mb-1 block text-xs font-semibold text-slate-700"
+        >
+          Umbral mínimo
+        </label>
+        <input
+          id={`edit-min-stock-${product.id}`}
+          name="minStock"
+          type="number"
+          min={0}
+          step="1"
+          value={values.minStock}
+          onChange={(e) => updateField("minStock", e.target.value)}
+          className={inputClass(Boolean(fieldErrors.minStock))}
+        />
+        {fieldErrors.minStock ? (
+          <p className="mt-1 text-xs font-medium text-red-600">
+            {fieldErrors.minStock}
+          </p>
+        ) : null}
+      </div>
+
+      <div>
+        <label
           htmlFor={`edit-expires-${product.id}`}
           className="mb-1 block text-xs font-semibold text-slate-700"
         >
@@ -1188,7 +1664,8 @@ function AdjustStockForm({
   onSuccess: (message: string) => void;
 }) {
   const [delta, setDelta] = useState("");
-  const [reason, setReason] = useState("entrada");
+  const [reason, setReason] = useState("ajuste");
+  const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -1218,6 +1695,7 @@ function AdjustStockForm({
     formData.set("productId", product.id);
     formData.set("delta", String(parsed));
     formData.set("reason", reason);
+    formData.set("note", note);
 
     startTransition(async () => {
       const result = await adjustStock(formData);
@@ -1235,11 +1713,11 @@ function AdjustStockForm({
     <form
       onSubmit={handleSubmit}
       noValidate
-      className="mt-4 grid gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 sm:grid-cols-3"
+      className="mt-4 grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-4"
     >
-      <div className="sm:col-span-3">
-        <h4 className="text-sm font-semibold text-emerald-950">
-          Registrar movimiento de stock (actual: {product.stock})
+      <div className="sm:col-span-4">
+        <h4 className="text-sm font-semibold text-slate-900">
+          Ajuste manual de stock (actual: {product.stock})
         </h4>
       </div>
 
@@ -1279,17 +1757,34 @@ function AdjustStockForm({
           onChange={(e) => setReason(e.target.value)}
           className={inputClass(false)}
         >
-          <option value="entrada">Entrada</option>
           <option value="ajuste">Ajuste</option>
+          <option value="entrada">Entrada</option>
           <option value="merma">Merma</option>
         </select>
+      </div>
+
+      <div>
+        <label
+          htmlFor={`adjust-note-${product.id}`}
+          className="mb-1 block text-xs font-semibold text-slate-700"
+        >
+          Nota (opcional)
+        </label>
+        <input
+          id={`adjust-note-${product.id}`}
+          name="note"
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="Ej. Conteo físico"
+          className={inputClass(false)}
+        />
       </div>
 
       <div className="flex items-end gap-2">
         <button
           type="submit"
           disabled={pending}
-          className="flex-1 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+          className="flex-1 rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-900 disabled:opacity-60"
         >
           {pending ? "Aplicando…" : "Aplicar ajuste"}
         </button>
@@ -1305,7 +1800,7 @@ function AdjustStockForm({
       {error ? (
         <div
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 sm:col-span-3"
+          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 sm:col-span-4"
         >
           {error}
         </div>

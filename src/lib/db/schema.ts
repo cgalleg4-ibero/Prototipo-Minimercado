@@ -31,6 +31,7 @@ export const products = pgTable("products", {
     .notNull()
     .default("0"),
   stock: integer("stock").notNull().default(0),
+  minStock: integer("min_stock").notNull().default(5),
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   active: boolean("active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true })
@@ -110,6 +111,7 @@ export const stockMovements = pgTable("stock_movements", {
     .references(() => products.id),
   delta: integer("delta").notNull(),
   reason: text("reason").notNull(), // ajuste | venta | entrada | merma
+  note: text("note"),
   userId: text("user_id")
     .notNull()
     .references(() => users.id),

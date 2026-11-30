@@ -27,6 +27,12 @@ function revalidateCatalogPaths() {
   revalidatePath("/catalogo");
 }
 
+function cleanNote(raw: FormDataEntryValue | null): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return null;
+  return trimmed.slice(0, 200);
+}
+
 export async function createProduct(
   formData: FormData,
 ): Promise<ProductActionState> {
@@ -49,6 +55,7 @@ export async function createProduct(
     discountRate: isAdmin ? String(formData.get("discountRate") ?? "0") : "0",
     taxRate: isAdmin ? String(formData.get("taxRate") ?? "0") : "0",
     stock: String(formData.get("stock") ?? ""),
+    minStock: String(formData.get("minStock") ?? ""),
     expiresAt: String(formData.get("expiresAt") ?? ""),
     active: true,
   });
@@ -92,6 +99,7 @@ export async function createProduct(
         discountRate: data.discountRate,
         taxRate: data.taxRate,
         stock: data.stock,
+        minStock: data.minStock,
         expiresAt: data.expiresAt,
         active: true,
       });
@@ -102,6 +110,7 @@ export async function createProduct(
           productId: id,
           delta: data.stock,
           reason: "entrada",
+          note: "Stock inicial al registrar producto",
           userId: session.userId,
         });
       }
@@ -182,6 +191,7 @@ export async function updateProduct(
         ? String(formData.get("taxRate") ?? current.taxRate)
         : current.taxRate,
       stock: String(formData.get("stock") ?? ""),
+      minStock: String(formData.get("minStock") ?? current.minStock),
       expiresAt: String(formData.get("expiresAt") ?? ""),
       active: String(formData.get("active") ?? "true") === "true",
     });
@@ -230,6 +240,7 @@ export async function updateProduct(
           discountRate: data.discountRate,
           taxRate: data.taxRate,
           stock: data.stock,
+          minStock: data.minStock,
           expiresAt: data.expiresAt,
           active: data.active,
         })
@@ -241,6 +252,7 @@ export async function updateProduct(
           productId: id,
           delta: stockDelta,
           reason: "ajuste",
+          note: "Actualización manual desde ficha del producto",
           userId: session.userId,
         });
       }
@@ -273,6 +285,92 @@ export async function updateProduct(
   }
 }
 
+export async function registerStockEntry(
+  formData: FormData,
+): Promise<ProductActionState> {
+  const session = await requireSession();
+  if (!session || !canAccessCatalog(session.role)) {
+    return {
+      ok: false,
+      error: "No tienes permisos para registrar entradas de mercancía.",
+    };
+  }
+
+  const productId = String(formData.get("productId") ?? "").trim();
+  const quantityRaw = String(formData.get("quantity") ?? "").trim();
+  const quantity = Number(quantityRaw);
+  const note = cleanNote(formData.get("note"));
+
+  if (!productId) {
+    return { ok: false, error: "Selecciona un producto válido." };
+  }
+
+  if (
+    !quantityRaw ||
+    !Number.isFinite(quantity) ||
+    !Number.isInteger(quantity) ||
+    quantity <= 0
+  ) {
+    return {
+      ok: false,
+      error:
+        "La cantidad de entrada debe ser un número entero mayor a 0.",
+    };
+  }
+
+  try {
+    const updated = await db.transaction(async (tx) => {
+      const [current] = await tx
+        .select({
+          id: products.id,
+          name: products.name,
+          stock: products.stock,
+        })
+        .from(products)
+        .where(eq(products.id, productId))
+        .limit(1);
+
+      if (!current) {
+        throw new Error("El producto seleccionado no existe.");
+      }
+
+      const nextStock = current.stock + quantity;
+
+      await tx
+        .update(products)
+        .set({ stock: nextStock })
+        .where(eq(products.id, productId));
+
+      await tx.insert(stockMovements).values({
+        id: nanoid(),
+        productId,
+        delta: quantity,
+        reason: "entrada",
+        note: note || "Reposición de inventario",
+        userId: session.userId,
+      });
+
+      return { name: current.name, nextStock };
+    });
+
+    revalidateCatalogPaths();
+
+    return {
+      ok: true,
+      productId,
+      message: `Reposición registrada: +${quantity} ${quantity === 1 ? "unidad" : "unidades"} para "${updated.name}". Stock actual: ${updated.nextStock}.`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Error al registrar la entrada de mercancía.",
+    };
+  }
+}
+
 export async function adjustStock(
   formData: FormData,
 ): Promise<ProductActionState> {
@@ -288,6 +386,7 @@ export async function adjustStock(
   const deltaRaw = String(formData.get("delta") ?? "").trim();
   const delta = Number(deltaRaw);
   const reason = String(formData.get("reason") ?? "ajuste");
+  const note = cleanNote(formData.get("note"));
 
   if (!productId) {
     return { ok: false, error: "Producto no válido." };
@@ -330,6 +429,7 @@ export async function adjustStock(
         productId,
         delta,
         reason,
+        note,
         userId: session.userId,
       });
     });

@@ -14,6 +14,12 @@ import {
   getSalesInRange,
 } from "@/lib/reports";
 import { paymentMethodLabel } from "@/lib/sales-calc";
+import {
+  getStockStatus,
+  movementReasonLabel,
+  stockStatusBadgeClass,
+  stockStatusLabel,
+} from "@/lib/stock";
 
 export default async function ReportesPage({
   searchParams,
@@ -174,6 +180,7 @@ export default async function ReportesPage({
           <ul className="mt-4 max-h-96 space-y-2 overflow-y-auto">
             {stock.map((p) => {
               const status = getExpiryStatus(p.expiresAt);
+              const stockStatus = getStockStatus(p.stock, p.minStock);
               return (
                 <li
                   key={p.id}
@@ -182,14 +189,24 @@ export default async function ReportesPage({
                   <div>
                     <p className="font-medium">{p.name}</p>
                     <p className="text-xs text-slate-500">
-                      {p.stock} und · vence {formatDateOnly(p.expiresAt)}
+                      {p.stock} und (mín. {p.minStock}) · vence{" "}
+                      {formatDateOnly(p.expiresAt)}
                     </p>
                   </div>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-xs ${expiryBadgeClass(status)}`}
-                  >
-                    {expiryLabel(status)}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {stockStatus !== "ok" ? (
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-xs font-semibold ${stockStatusBadgeClass(stockStatus)}`}
+                      >
+                        {stockStatusLabel(stockStatus)}
+                      </span>
+                    ) : null}
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-xs ${expiryBadgeClass(status)}`}
+                    >
+                      {expiryLabel(status)}
+                    </span>
+                  </div>
                 </li>
               );
             })}
@@ -215,7 +232,9 @@ export default async function ReportesPage({
                   </span>
                 </div>
                 <p className="text-xs text-slate-500">
-                  {m.reason} · {m.userName} · {formatDate(m.createdAt)}
+                  {movementReasonLabel(m.reason)} · {m.userName} ·{" "}
+                  {formatDate(m.createdAt)}
+                  {m.note ? ` · ${m.note}` : ""}
                 </p>
               </li>
             ))}
