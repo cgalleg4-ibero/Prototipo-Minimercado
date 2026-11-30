@@ -127,6 +127,51 @@ describe("Validación de registro y edición de productos", () => {
     }
   });
 
+  it("bloquea porcentajes de descuento o impuesto fuera de 0%–100%", () => {
+    const negDiscount = validateProductInput({
+      sku: "BEB-200",
+      name: "Agua saborizada",
+      category: "Bebidas",
+      salePrice: "2500",
+      discountRate: "-5",
+      taxRate: "19",
+      stock: "10",
+    });
+    assert.equal(negDiscount.ok, false);
+    if (!negDiscount.ok) {
+      assert.match(negDiscount.fieldErrors.discountRate ?? "", /negativo/i);
+    }
+
+    const highTax = validateProductInput({
+      sku: "BEB-200",
+      name: "Agua saborizada",
+      category: "Bebidas",
+      salePrice: "2500",
+      discountRate: "10",
+      taxRate: "120",
+      stock: "10",
+    });
+    assert.equal(highTax.ok, false);
+    if (!highTax.ok) {
+      assert.match(highTax.fieldErrors.taxRate ?? "", /100%/i);
+    }
+
+    const validRates = validateProductInput({
+      sku: "BEB-200",
+      name: "Agua saborizada",
+      category: "Bebidas",
+      salePrice: "2500",
+      discountRate: "10",
+      taxRate: "19",
+      stock: "10",
+    });
+    assert.equal(validRates.ok, true);
+    if (validRates.ok) {
+      assert.equal(validRates.data.discountRate, "10.00");
+      assert.equal(validRates.data.taxRate, "19.00");
+    }
+  });
+
   it("normaliza códigos de forma insensible a mayúsculas/tildes para detectar duplicados", () => {
     assert.equal(
       normalizeCatalogText("  lac-001 "),

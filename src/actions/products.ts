@@ -38,12 +38,16 @@ export async function createProduct(
     };
   }
 
+  const isAdmin = session.role === "admin";
+
   const validation = validateProductInput({
     sku: String(formData.get("sku") ?? ""),
     name: String(formData.get("name") ?? ""),
     category: String(formData.get("category") ?? ""),
     salePrice: String(formData.get("salePrice") ?? ""),
     costPrice: String(formData.get("costPrice") ?? ""),
+    discountRate: isAdmin ? String(formData.get("discountRate") ?? "0") : "0",
+    taxRate: isAdmin ? String(formData.get("taxRate") ?? "0") : "0",
     stock: String(formData.get("stock") ?? ""),
     expiresAt: String(formData.get("expiresAt") ?? ""),
     active: true,
@@ -85,6 +89,8 @@ export async function createProduct(
         category: data.category,
         costPrice: data.costPrice,
         salePrice: data.salePrice,
+        discountRate: data.discountRate,
+        taxRate: data.taxRate,
         stock: data.stock,
         expiresAt: data.expiresAt,
         active: true,
@@ -147,26 +153,7 @@ export async function updateProduct(
     };
   }
 
-  const validation = validateProductInput({
-    sku: String(formData.get("sku") ?? ""),
-    name: String(formData.get("name") ?? ""),
-    category: String(formData.get("category") ?? ""),
-    salePrice: String(formData.get("salePrice") ?? ""),
-    costPrice: String(formData.get("costPrice") ?? ""),
-    stock: String(formData.get("stock") ?? ""),
-    expiresAt: String(formData.get("expiresAt") ?? ""),
-    active: String(formData.get("active") ?? "true") === "true",
-  });
-
-  if (!validation.ok) {
-    return {
-      ok: false,
-      error: validation.error,
-      fieldErrors: validation.fieldErrors,
-    };
-  }
-
-  const { data } = validation;
+  const isAdmin = session.role === "admin";
 
   try {
     const [current] = await db
@@ -181,6 +168,33 @@ export async function updateProduct(
         error: "El producto seleccionado no existe.",
       };
     }
+
+    const validation = validateProductInput({
+      sku: String(formData.get("sku") ?? ""),
+      name: String(formData.get("name") ?? ""),
+      category: String(formData.get("category") ?? ""),
+      salePrice: String(formData.get("salePrice") ?? ""),
+      costPrice: String(formData.get("costPrice") ?? ""),
+      discountRate: isAdmin
+        ? String(formData.get("discountRate") ?? current.discountRate)
+        : current.discountRate,
+      taxRate: isAdmin
+        ? String(formData.get("taxRate") ?? current.taxRate)
+        : current.taxRate,
+      stock: String(formData.get("stock") ?? ""),
+      expiresAt: String(formData.get("expiresAt") ?? ""),
+      active: String(formData.get("active") ?? "true") === "true",
+    });
+
+    if (!validation.ok) {
+      return {
+        ok: false,
+        error: validation.error,
+        fieldErrors: validation.fieldErrors,
+      };
+    }
+
+    const { data } = validation;
 
     const [duplicate] = await db
       .select({ id: products.id })
@@ -213,6 +227,8 @@ export async function updateProduct(
           category: data.category,
           costPrice: data.costPrice,
           salePrice: data.salePrice,
+          discountRate: data.discountRate,
+          taxRate: data.taxRate,
           stock: data.stock,
           expiresAt: data.expiresAt,
           active: data.active,
@@ -239,7 +255,7 @@ export async function updateProduct(
     };
   } catch (error) {
     if (isUniqueConstraintError(error)) {
-      const message = `Ya existe otro producto registrado con el código "${data.sku}".`;
+      const message = `Ya existe otro producto registrado con el código "${String(formData.get("sku") ?? "").trim()}".`;
       return {
         ok: false,
         error: message,

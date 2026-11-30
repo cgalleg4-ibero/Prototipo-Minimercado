@@ -63,8 +63,13 @@ export async function getSalesInRange(from?: string, to?: string) {
     .select({
       id: sales.id,
       receiptNumber: sales.receiptNumber,
+      subtotal: sales.subtotal,
+      discountAmount: sales.discountAmount,
+      taxRate: sales.taxRate,
+      taxAmount: sales.taxAmount,
       total: sales.total,
       costTotal: sales.costTotal,
+      paymentMethod: sales.paymentMethod,
       createdAt: sales.createdAt,
       userName: users.name,
     })
@@ -103,8 +108,15 @@ export async function getSaleDetail(saleId: string) {
     .select({
       id: sales.id,
       receiptNumber: sales.receiptNumber,
+      subtotal: sales.subtotal,
+      discountAmount: sales.discountAmount,
+      taxRate: sales.taxRate,
+      taxAmount: sales.taxAmount,
       total: sales.total,
       costTotal: sales.costTotal,
+      paymentMethod: sales.paymentMethod,
+      amountReceived: sales.amountReceived,
+      changeAmount: sales.changeAmount,
       createdAt: sales.createdAt,
       userName: users.name,
     })
@@ -121,6 +133,10 @@ export async function getSaleDetail(saleId: string) {
       qty: saleItems.qty,
       unitPrice: saleItems.unitPrice,
       unitCost: saleItems.unitCost,
+      discountRate: saleItems.discountRate,
+      discountAmount: saleItems.discountAmount,
+      taxRate: saleItems.taxRate,
+      taxAmount: saleItems.taxAmount,
       productName: products.name,
       sku: products.sku,
     })
