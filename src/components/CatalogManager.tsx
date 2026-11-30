@@ -34,6 +34,7 @@ import {
   stockStatusBadgeClass,
   stockStatusLabel,
 } from "@/lib/stock";
+import type { SupplierOption } from "@/lib/suppliers";
 
 type ProductFormValues = {
   sku: string;
@@ -81,17 +82,20 @@ function inputClass(hasError?: boolean) {
 export function CatalogManager({
   products,
   movements = [],
+  availableSuppliers = [],
   isAdmin = false,
   initialStockFilter = "all",
 }: {
   products: CatalogProduct[];
   movements?: StockMovementEntry[];
+  availableSuppliers?: SupplierOption[];
   isAdmin?: boolean;
   initialStockFilter?: StockStatusFilter;
 }) {
   const router = useRouter();
   const [createValues, setCreateValues] =
     useState<ProductFormValues>(EMPTY_CREATE_FORM);
+  const [createSupplierIds, setCreateSupplierIds] = useState<string[]>([]);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createFieldErrors, setCreateFieldErrors] =
     useState<ProductFieldErrors>({});
@@ -214,6 +218,9 @@ export function CatalogManager({
     if (isAdmin) {
       formData.set("discountRate", createValues.discountRate);
       formData.set("taxRate", createValues.taxRate);
+      for (const supplierId of createSupplierIds) {
+        formData.append("supplierIds", supplierId);
+      }
     }
     formData.set("stock", createValues.stock);
     formData.set("minStock", createValues.minStock);
@@ -228,6 +235,7 @@ export function CatalogManager({
       }
 
       setCreateValues(EMPTY_CREATE_FORM);
+      setCreateSupplierIds([]);
       setCreateFieldErrors({});
       setCreateError(null);
       setCreateSuccess(result.message || "Producto registrado correctamente.");
@@ -638,6 +646,46 @@ export function CatalogManager({
             ) : null}
           </div>
 
+          {isAdmin && availableSuppliers.length > 0 ? (
+            <div className="md:col-span-3">
+              <p className="mb-1.5 text-xs font-semibold text-slate-700">
+                Proveedores asignados (opcional · {createSupplierIds.length}{" "}
+                seleccionados)
+              </p>
+              <div className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                {availableSuppliers
+                  .filter((s) => s.active)
+                  .map((sup) => {
+                    const checked = createSupplierIds.includes(sup.id);
+                    return (
+                      <label
+                        key={sup.id}
+                        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                          checked
+                            ? "border-emerald-500 bg-emerald-50 text-emerald-900"
+                            : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setCreateSupplierIds((prev) =>
+                              prev.includes(sup.id)
+                                ? prev.filter((id) => id !== sup.id)
+                                : [...prev, sup.id],
+                            )
+                          }
+                          className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-700"
+                        />
+                        <span>{sup.name}</span>
+                      </label>
+                    );
+                  })}
+              </div>
+            </div>
+          ) : null}
+
           <div
             className={`flex items-end ${isAdmin ? "md:col-span-2" : "md:col-span-1"}`}
           >
@@ -906,6 +954,14 @@ export function CatalogManager({
                         Vence: <strong>{formatDateOnly(product.expiresAt)}</strong>
                       </span>
                     </div>
+                    {product.supplierNames && product.supplierNames.length > 0 ? (
+                      <p className="text-xs text-slate-500">
+                        Proveedores:{" "}
+                        <strong className="font-medium text-slate-700">
+                          {product.supplierNames.join(", ")}
+                        </strong>
+                      </p>
+                    ) : null}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 sm:flex-col sm:items-end">
@@ -970,9 +1026,10 @@ export function CatalogManager({
 
                 {isEditing ? (
                   <EditProductForm
-                    key={`${product.id}-${product.sku}-${product.stock}-${product.minStock}-${product.salePrice}-${product.discountRate}-${product.taxRate}`}
+                    key={`${product.id}-${product.sku}-${product.stock}-${product.minStock}-${product.salePrice}-${product.discountRate}-${product.taxRate}-${(product.supplierIds ?? []).join(",")}`}
                     product={product}
                     allProducts={products}
+                    availableSuppliers={availableSuppliers}
                     isAdmin={isAdmin}
                     onCancel={() => setEditingId(null)}
                     onSuccess={(message) => {
@@ -1240,12 +1297,14 @@ function RestockProductForm({
 function EditProductForm({
   product,
   allProducts,
+  availableSuppliers,
   isAdmin,
   onCancel,
   onSuccess,
 }: {
   product: CatalogProduct;
   allProducts: CatalogProduct[];
+  availableSuppliers: SupplierOption[];
   isAdmin: boolean;
   onCancel: () => void;
   onSuccess: (message: string) => void;
@@ -1263,6 +1322,9 @@ function EditProductForm({
     expiresAt: toDateInputValue(product.expiresAt),
     active: product.active,
   });
+  const [supplierIds, setSupplierIds] = useState<string[]>(
+    product.supplierIds ?? [],
+  );
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<ProductFieldErrors>({});
   const [pending, startTransition] = useTransition();
@@ -1324,6 +1386,10 @@ function EditProductForm({
     if (isAdmin) {
       formData.set("discountRate", values.discountRate);
       formData.set("taxRate", values.taxRate);
+      formData.set("hasSuppliersField", "true");
+      for (const supId of supplierIds) {
+        formData.append("supplierIds", supId);
+      }
     }
     formData.set("stock", values.stock);
     formData.set("minStock", values.minStock);
@@ -1623,6 +1689,46 @@ function EditProductForm({
           <option value="false">Inactivo</option>
         </select>
       </div>
+
+      {isAdmin && availableSuppliers.length > 0 ? (
+        <div className="sm:col-span-2 lg:col-span-4">
+          <p className="mb-1.5 text-xs font-semibold text-slate-700">
+            Proveedores asignados ({supplierIds.length} seleccionados)
+          </p>
+          <div className="flex flex-wrap gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+            {availableSuppliers.map((sup) => {
+              const checked = supplierIds.includes(sup.id);
+              return (
+                <label
+                  key={sup.id}
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
+                    checked
+                      ? "border-emerald-500 bg-emerald-50 text-emerald-900"
+                      : "border-slate-200 bg-white text-slate-700"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setSupplierIds((prev) =>
+                        prev.includes(sup.id)
+                          ? prev.filter((id) => id !== sup.id)
+                          : [...prev, sup.id],
+                      )
+                    }
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-700"
+                  />
+                  <span>
+                    {sup.name}
+                    {!sup.active ? " (inactivo)" : ""}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {error ? (
         <div

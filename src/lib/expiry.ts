@@ -1,6 +1,22 @@
 export type ExpiryStatus = "ok" | "warning" | "expired" | "none";
 
 const MS_DAY = 24 * 60 * 60 * 1000;
+const BOGOTA_TZ = "America/Bogota";
+
+function toBogotaDayUtcMs(date: Date): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: BOGOTA_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(date);
+
+  const year = Number(parts.find((p) => p.type === "year")?.value ?? "1970");
+  const month = Number(parts.find((p) => p.type === "month")?.value ?? "1");
+  const day = Number(parts.find((p) => p.type === "day")?.value ?? "1");
+
+  return Date.UTC(year, month - 1, day);
+}
 
 export function getExpiryStatus(
   expiresAt: Date | string | null | undefined,
@@ -8,20 +24,11 @@ export function getExpiryStatus(
 ): ExpiryStatus {
   if (!expiresAt) return "none";
   const date = typeof expiresAt === "string" ? new Date(expiresAt) : expiresAt;
-  const now = new Date();
-  const startOfToday = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-  );
-  const startOfExpiry = new Date(
-    date.getFullYear(),
-    date.getMonth(),
-    date.getDate(),
-  );
-  const diffDays = Math.floor(
-    (startOfExpiry.getTime() - startOfToday.getTime()) / MS_DAY,
-  );
+  if (Number.isNaN(date.getTime())) return "none";
+
+  const startOfToday = toBogotaDayUtcMs(new Date());
+  const startOfExpiry = toBogotaDayUtcMs(date);
+  const diffDays = Math.floor((startOfExpiry - startOfToday) / MS_DAY);
   if (diffDays < 0) return "expired";
   if (diffDays <= warningDays) return "warning";
   return "ok";

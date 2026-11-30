@@ -8,7 +8,7 @@ import {
   validateProductInput,
 } from "@/lib/catalog";
 import { db } from "@/lib/db";
-import { products, stockMovements } from "@/lib/db/schema";
+import { products, stockMovements, supplierProducts } from "@/lib/db/schema";
 import { canAccessCatalog } from "@/lib/permissions";
 import { requireSession } from "@/lib/session";
 
@@ -20,6 +20,7 @@ function isUniqueConstraintError(error: unknown): boolean {
 
 function revalidateCatalogPaths() {
   revalidatePath("/admin/inventario");
+  revalidatePath("/admin/proveedores");
   revalidatePath("/admin");
   revalidatePath("/admin/reportes");
   revalidatePath("/pos");
@@ -87,6 +88,16 @@ export async function createProduct(
     }
 
     const id = nanoid();
+    const supplierIds = isAdmin
+      ? Array.from(
+          new Set(
+            formData
+              .getAll("supplierIds")
+              .map((v) => String(v).trim())
+              .filter(Boolean),
+          ),
+        )
+      : [];
 
     await db.transaction(async (tx) => {
       await tx.insert(products).values({
@@ -103,6 +114,16 @@ export async function createProduct(
         expiresAt: data.expiresAt,
         active: true,
       });
+
+      if (supplierIds.length > 0) {
+        await tx.insert(supplierProducts).values(
+          supplierIds.map((supplierId) => ({
+            id: nanoid(),
+            supplierId,
+            productId: id,
+          })),
+        );
+      }
 
       if (data.stock > 0) {
         await tx.insert(stockMovements).values({
@@ -227,6 +248,18 @@ export async function updateProduct(
     }
 
     const stockDelta = data.stock - current.stock;
+    const hasSuppliersField =
+      isAdmin && String(formData.get("hasSuppliersField") ?? "") === "true";
+    const supplierIds = hasSuppliersField
+      ? Array.from(
+          new Set(
+            formData
+              .getAll("supplierIds")
+              .map((v) => String(v).trim())
+              .filter(Boolean),
+          ),
+        )
+      : [];
 
     await db.transaction(async (tx) => {
       await tx
@@ -245,6 +278,22 @@ export async function updateProduct(
           active: data.active,
         })
         .where(eq(products.id, id));
+
+      if (hasSuppliersField) {
+        await tx
+          .delete(supplierProducts)
+          .where(eq(supplierProducts.productId, id));
+
+        if (supplierIds.length > 0) {
+          await tx.insert(supplierProducts).values(
+            supplierIds.map((supplierId) => ({
+              id: nanoid(),
+              supplierId,
+              productId: id,
+            })),
+          );
+        }
+      }
 
       if (stockDelta !== 0) {
         await tx.insert(stockMovements).values({

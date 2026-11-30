@@ -9,6 +9,10 @@ import {
   saleItems,
   sales,
   stockMovements,
+  supplierProducts,
+  suppliers,
+  supplyOrderItems,
+  supplyOrders,
   users,
 } from "../src/lib/db/schema";
 
@@ -29,6 +33,10 @@ async function main() {
   const db = drizzle(client);
 
   console.log("Limpiando tablas…");
+  await db.delete(supplyOrderItems);
+  await db.delete(supplyOrders);
+  await db.delete(supplierProducts);
+  await db.delete(suppliers);
   await db.delete(saleItems);
   await db.delete(sales);
   await db.delete(stockMovements);
@@ -314,6 +322,142 @@ async function main() {
     await db.insert(saleItems).values(itemRows);
   }
 
+  console.log("Insertando proveedores y asociaciones con productos…");
+  const supplierDefs = [
+    {
+      name: "Distribuidora Lácteos del Valle S.A.S.",
+      taxId: "900412890-3",
+      phone: "310 458 9210",
+      email: "pedidos@lacteosdelvalle.co",
+      address: "Calle 26 # 42-18, Bodega 4",
+      contactPerson: "Carlos Mendoza",
+      notes: "Entregas lunes, miércoles y viernes en la mañana (cadena de frío).",
+      productIndices: [0, 1, 2, 12],
+    },
+    {
+      name: "Abastos y Granos La Sabana Ltda.",
+      taxId: "800745321-6",
+      phone: "315 620 4488",
+      email: "comercial@granossabana.co",
+      address: "Av. Boyacá # 19-50, Central de Abastos",
+      contactPerson: "Sandra Milena Castro",
+      notes: "Descuento por volumen a partir de 20 unidades por referencia.",
+      productIndices: [3, 4, 5, 13],
+    },
+    {
+      name: "Bebidas y Refrescos Andinos S.A.",
+      taxId: "900881204-1",
+      phone: "300 719 3340",
+      email: "despachos@bebidasandinas.co",
+      address: "Km 3 Autopista Sur, Parque Industrial",
+      contactPerson: "Jorge Iván Herrera",
+      notes: "Entrega a 24 horas después de confirmada la orden.",
+      productIndices: [8, 9, 11],
+    },
+    {
+      name: "Insumos de Aseo Hogar Limpio S.A.S.",
+      taxId: "901234567-8",
+      phone: "320 845 1129",
+      email: "ventas@hogarlimpio.co",
+      address: "Cra 68 # 13-75",
+      contactPerson: "Paula Andrea Ríos",
+      notes: "Facturación a 15 días para clientes frecuentes.",
+      productIndices: [6, 7],
+    },
+    {
+      name: "Panificadora Artesanal El Trigal",
+      taxId: "830512904-2",
+      phone: "312 390 6755",
+      email: "pedidos@eltrigal.co",
+      address: "Calle 53 # 21-14",
+      contactPerson: "Héctor Fabio Gómez",
+      notes: "Despacho diario 6:30 a.m. · Cambio de producto próximo a vencer.",
+      productIndices: [10],
+    },
+  ] as const;
+
+  const supplierIds: string[] = [];
+  for (const sup of supplierDefs) {
+    const supplierId = nanoid();
+    supplierIds.push(supplierId);
+
+    await db.insert(suppliers).values({
+      id: supplierId,
+      name: sup.name,
+      taxId: sup.taxId,
+      phone: sup.phone,
+      email: sup.email,
+      address: sup.address,
+      contactPerson: sup.contactPerson,
+      notes: sup.notes,
+      active: true,
+    });
+
+    await db.insert(supplierProducts).values(
+      sup.productIndices.map((idx) => ({
+        id: nanoid(),
+        supplierId,
+        productId: productIds[idx],
+      })),
+    );
+  }
+
+  console.log("Insertando órdenes de abastecimiento demo…");
+  const pendingOrderId = nanoid();
+  await db.insert(supplyOrders).values({
+    id: pendingOrderId,
+    orderNumber: "OC-SEED-001",
+    supplierId: supplierIds[0],
+    status: "pendiente",
+    notes: "Reposición semanal de lácteos y huevos",
+    userId: adminId,
+    createdAt: daysFromNow(-1),
+  });
+  await db.insert(supplyOrderItems).values([
+    {
+      id: nanoid(),
+      orderId: pendingOrderId,
+      productId: productIds[0],
+      qty: 20,
+      unitCost: catalog[0].costPrice,
+    },
+    {
+      id: nanoid(),
+      orderId: pendingOrderId,
+      productId: productIds[2],
+      qty: 10,
+      unitCost: catalog[2].costPrice,
+    },
+  ]);
+
+  const receivedOrderId = nanoid();
+  await db.insert(supplyOrders).values({
+    id: receivedOrderId,
+    orderNumber: "OC-SEED-002",
+    supplierId: supplierIds[1],
+    status: "recibida",
+    notes: "Pedido quincenal de granos",
+    userId: adminId,
+    createdAt: daysFromNow(-4),
+    receivedAt: daysFromNow(-3),
+  });
+  await db.insert(supplyOrderItems).values([
+    {
+      id: nanoid(),
+      orderId: receivedOrderId,
+      productId: productIds[3],
+      qty: 30,
+      unitCost: catalog[3].costPrice,
+    },
+    {
+      id: nanoid(),
+      orderId: receivedOrderId,
+      productId: productIds[5],
+      qty: 25,
+      unitCost: catalog[5].costPrice,
+    },
+  ]);
+
   console.log("Insertando egresos…");
   await db.insert(expenses).values([
     {
@@ -335,6 +479,7 @@ async function main() {
   await client.end();
   console.log("Seed completado.");
   console.log("- Cajeros: María López, Pedro Ramírez, Lucía Gómez");
+  console.log(`- Proveedores: ${supplierDefs.length} registrados con productos asociados`);
   console.log("- Clave admin (ADMIN_PASSWORD): admin123 por defecto");
 }
 

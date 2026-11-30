@@ -17,6 +17,8 @@ export type CatalogProduct = {
   minStock: number;
   expiresAt: string | null;
   active: boolean;
+  supplierIds?: string[];
+  supplierNames?: string[];
 };
 
 export type StockMovementEntry = {
